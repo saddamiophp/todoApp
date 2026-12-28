@@ -1,2 +1,3 @@
-// tasks module: services, schemas and data access live here.
-export {};
+export * from "./service";
+export { TaskRepository, purgeDeletedTasks } from "./repository";
+export * from "./time";

@@ -1,4 +1,6 @@
 import { route } from "@/lib/api";
+// Side effect: registers the tasks module's reminder recompute on time-zone change (REQ-015).
+import "@/modules/tasks/service";
 import { patchMeSchema } from "@/modules/settings/http";
 import { toProfile, updateProfile } from "@/modules/settings/service";
 

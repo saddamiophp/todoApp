@@ -51,6 +51,8 @@ export type Ctx<S extends z.ZodType | undefined> = {
   req: Request;
   ip: string;
   user: AuthUser | null;
+  /** Dynamic route segments (e.g. { id }), already awaited. */
+  params: Record<string, string>;
   body: S extends z.ZodType ? z.infer<S> : undefined;
 };
 
@@ -69,7 +71,10 @@ export function route<S extends z.ZodType | undefined = undefined>(
   opts: Options<S>,
   handler: (ctx: Ctx<S>) => Promise<Response | object>,
 ) {
-  return async (req: Request): Promise<Response> => {
+  return async (
+    req: Request,
+    routeCtx?: { params?: Promise<Record<string, string>> },
+  ): Promise<Response> => {
     try {
       if (!SAFE.has(req.method) && !originOk(req)) throw new ApiError(403, "Forbidden origin");
       const ip = getClientIp(req.headers, getConfig().TRUSTED_PROXY_COUNT);
@@ -99,7 +104,8 @@ export function route<S extends z.ZodType | undefined = undefined>(
         }
       }
 
-      const result = await handler({ req, ip, user, body } as Ctx<S>);
+      const params = (await routeCtx?.params) ?? {};
+      const result = await handler({ req, ip, user, params, body } as Ctx<S>);
       return result instanceof Response ? result : Response.json(result);
     } catch (err) {
       if (err instanceof ApiError) {
