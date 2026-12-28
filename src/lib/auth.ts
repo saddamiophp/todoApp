@@ -14,6 +14,7 @@ export type AuthUser = {
   email: string;
   role: "user" | "admin";
   timezone: string;
+  remindersEnabled: boolean;
   emailVerified: boolean;
 };
 
@@ -83,6 +84,7 @@ export async function requireUser(): Promise<AuthUser> {
       email: schema.users.email,
       role: schema.users.role,
       timezone: schema.users.timezone,
+      remindersEnabled: schema.users.remindersEnabled,
       status: schema.users.status,
       emailVerifiedAt: schema.users.emailVerifiedAt,
       lastSeenAt: schema.sessions.lastSeenAt,
@@ -103,6 +105,7 @@ export async function requireUser(): Promise<AuthUser> {
     email: row.email,
     role: row.role,
     timezone: row.timezone,
+    remindersEnabled: row.remindersEnabled,
     emailVerified: row.emailVerifiedAt !== null,
   };
 }

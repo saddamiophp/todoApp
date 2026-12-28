@@ -1,7 +1,9 @@
 import { sql } from "drizzle-orm";
 import {
   bigserial,
+  boolean,
   customType,
+  date,
   index,
   integer,
   jsonb,
@@ -9,9 +11,11 @@ import {
   pgTable,
   primaryKey,
   text,
+  time,
   timestamp,
   uniqueIndex,
   uuid,
+  varchar,
 } from "drizzle-orm/pg-core";
 
 /** Case-insensitive text (requires the `citext` extension, created in the first migration). */
@@ -22,8 +26,6 @@ const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" 
 export const userRole = pgEnum("user_role", ["user", "admin"]);
 export const userStatus = pgEnum("user_status", ["active", "disabled"]);
 export const emailTokenType = pgEnum("email_token_type", ["verify_email", "reset_password"]);
-export const taskStatus = pgEnum("task_status", ["open", "done"]);
-export const taskPriority = pgEnum("task_priority", ["low", "medium", "high"]);
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -33,6 +35,8 @@ export const users = pgTable("users", {
   role: userRole("role").notNull().default("user"),
   status: userStatus("status").notNull().default("active"),
   timezone: text("timezone").notNull().default("UTC"),
+  /** Account-wide reminder switch (Settings); the worker skips users who turned reminders off. */
+  remindersEnabled: boolean("reminders_enabled").notNull().default(true),
   emailVerifiedAt: ts("email_verified_at"),
   /** Set on hard bounce / complaint (SES via SNS); the sender skips suppressed addresses. */
   emailSuppressedAt: ts("email_suppressed_at"),
@@ -85,27 +89,35 @@ export const tasks = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    title: text("title").notNull(),
-    description: text("description"),
-    status: taskStatus("status").notNull().default("open"),
-    priority: taskPriority("priority").notNull().default("medium"),
-    dueAt: ts("due_at"),
-    completedAt: ts("completed_at"),
+    title: varchar("title", { length: 500 }).notNull(),
+    notes: text("notes"),
+    /** Calendar date (YYYY-MM-DD) in the user's time zone; stored as entered, never shifted. */
+    dueDate: date("due_date", { mode: "string" }),
+    /** Optional local time (HH:MM:SS); only allowed when dueDate is set. */
+    dueTime: time("due_time"),
+    reminderEnabled: boolean("reminder_enabled").notNull().default(true),
+    /** UTC instant of the reminder, computed from dueDate/dueTime and the owner's time zone. */
+    remindAt: ts("remind_at"),
     reminderSentAt: ts("reminder_sent_at"),
+    completedAt: ts("completed_at"),
+    /** Soft delete for undo; rows are purged after 24 h. */
+    deletedAt: ts("deleted_at"),
     createdAt: ts("created_at").notNull().defaultNow(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    index("tasks_user_status_due_idx").on(t.userId, t.status, t.dueAt),
-    index("tasks_user_created_idx").on(t.userId, t.createdAt),
-    index("tasks_user_completed_idx").on(t.userId, t.completedAt),
+    index("tasks_user_state_due_idx").on(t.userId, t.completedAt, t.deletedAt, t.dueDate),
     // Worker scan for due reminders.
-    index("tasks_due_open_idx")
-      .on(t.dueAt)
-      .where(sql`${t.status} = 'open' AND ${t.reminderSentAt} IS NULL`),
+    index("tasks_remind_at_idx")
+      .on(t.remindAt)
+      .where(
+        sql`${t.reminderSentAt} IS NULL AND ${t.completedAt} IS NULL AND ${t.deletedAt} IS NULL`,
+      ),
+    index("tasks_deleted_at_idx")
+      .on(t.deletedAt)
+      .where(sql`${t.deletedAt} IS NOT NULL`),
   ],
 );
-
 export const events = pgTable(
   "events",
   {
