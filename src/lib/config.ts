@@ -14,6 +14,8 @@ const schema = z.object({
   SMTP_PORT: z.coerce.number().int().default(1025),
   EMAIL_FROM: z.string().min(3).default("todo@example.test"),
   AWS_REGION: z.string().default("us-east-1"),
+  SES_SNS_TOPIC_ARN: z.string().min(1).optional(),
+  PRODUCT_NAME: z.string().min(1).default("Todo"),
   TRUSTED_PROXY_COUNT: z.coerce.number().int().min(0).default(1),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });

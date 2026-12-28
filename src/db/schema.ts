@@ -34,6 +34,9 @@ export const users = pgTable("users", {
   status: userStatus("status").notNull().default("active"),
   timezone: text("timezone").notNull().default("UTC"),
   emailVerifiedAt: ts("email_verified_at"),
+  /** Set on hard bounce / complaint (SES via SNS); the sender skips suppressed addresses. */
+  emailSuppressedAt: ts("email_suppressed_at"),
+  emailSuppressedReason: text("email_suppressed_reason"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
