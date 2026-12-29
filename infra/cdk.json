@@ -1,0 +1,10 @@
+{
+  "app": "node --import tsx bin/app.ts",
+  "watch": { "exclude": ["node_modules", "cdk.out"] },
+  "context": {
+    "todo": {
+      "staging": {},
+      "production": {}
+    }
+  }
+}

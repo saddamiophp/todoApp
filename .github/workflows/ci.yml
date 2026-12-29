@@ -74,7 +74,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Tests start a postgres:17 container through Testcontainers (Docker is preinstalled on runners).
       - run: pnpm test:integration
-
   build:
     name: Build (next build)
     runs-on: ubuntu-latest
@@ -241,9 +240,12 @@ jobs:
       - name: cdk synth
         if: steps.infra.outputs.present == 'true'
         working-directory: infra
+        # /infra is a standalone npm project (own package-lock.json), separate from the app's pnpm workspace.
         run: |
-          pnpm install --frozen-lockfile
-          pnpm exec cdk synth --quiet
+          npm ci
+          npm run typecheck
+          npm test
+          npm run synth -- --quiet
       # cdk diff needs read-only AWS access through an OIDC role (repository variable, not a secret).
       # Skipped on fork PRs and until AWS_CDK_DIFF_ROLE_ARN is configured.
       - uses: aws-actions/configure-aws-credentials@v4
@@ -254,7 +256,7 @@ jobs:
       - name: cdk diff
         if: steps.infra.outputs.present == 'true' && vars.AWS_CDK_DIFF_ROLE_ARN != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         working-directory: infra
-        run: pnpm exec cdk diff
+        run: npx cdk diff
 
   # The one status check required by branch protection; fails if any job above failed or was cancelled.
   gate:

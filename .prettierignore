@@ -5,3 +5,6 @@ drizzle
 pnpm-lock.yaml
 playwright-report
 test-results
+infra/node_modules
+infra/cdk.out
+infra/package-lock.json

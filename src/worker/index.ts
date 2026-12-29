@@ -26,7 +26,8 @@ function emitHeartbeat(lagSeconds: number) {
         Timestamp: Date.now(),
         CloudWatchMetrics: [
           {
-            Namespace: "TodoApp/Worker",
+            // Per-environment namespace (set by the CDK stack) so staging and production never mix.
+            Namespace: process.env.METRICS_NAMESPACE ?? "TodoApp/Worker",
             Dimensions: [[]],
             Metrics: [
               { Name: "WorkerHeartbeat", Unit: "Count" },

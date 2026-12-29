@@ -10,7 +10,7 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 COPY . .
-RUN pnpm build && pnpm build:worker
+RUN pnpm build && pnpm build:worker && pnpm build:migrate
 
 FROM base AS runtime
 WORKDIR /app
@@ -19,6 +19,8 @@ COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
 COPY --from=build /app/dist/worker.js ./worker.js
+COPY --from=build /app/dist/migrate.js ./migrate.js
+COPY --from=build /app/drizzle ./drizzle
 COPY --from=build /app/node_modules ./worker_node_modules
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 RUN chmod +x docker-entrypoint.sh && chown -R node:node /app
