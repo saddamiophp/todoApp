@@ -1,8 +1,9 @@
-import { createHash, randomBytes } from "node:crypto";
+﻿import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { getConfig } from "@/lib/config";
 import { getDb, schema } from "@/db";
+import { trackAppOpened } from "@/lib/analytics";
 
 export const SESSION_COOKIE = "session";
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -18,10 +19,19 @@ export type AuthUser = {
   emailVerified: boolean;
 };
 
+/** SEC-005: admin sessions expire after 30 minutes idle and 12 hours absolute. */
+export const ADMIN_IDLE_MS = 30 * 60 * 1000;
+export const ADMIN_ABSOLUTE_MS = 12 * 60 * 60 * 1000;
+/** SEC-005: a password re-entry authorises sensitive admin actions for this long. */
+export const STEP_UP_TTL_MS = 5 * 60 * 1000;
+
+export type AdminUser = AuthUser & { sessionId: string; stepUpAt: Date | null };
+
 export class AuthError extends Error {
   constructor(
     public readonly status: 401 | 403,
     message: string,
+    public readonly code?: string,
   ) {
     super(message);
   }
@@ -72,7 +82,7 @@ export async function createSession(
  * Route handlers: catch AuthError and return `Response.json({error}, {status})`.
  * Task APIs must use requireVerifiedUser() (unverified accounts get 403).
  */
-export async function requireUser(): Promise<AuthUser> {
+async function loadSession(): Promise<AdminUser> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) throw new AuthError(401, "Not authenticated");
   const db = getDb();
@@ -88,12 +98,23 @@ export async function requireUser(): Promise<AuthUser> {
       status: schema.users.status,
       emailVerifiedAt: schema.users.emailVerifiedAt,
       lastSeenAt: schema.sessions.lastSeenAt,
+      sessionId: schema.sessions.id,
+      sessionCreatedAt: schema.sessions.createdAt,
+      stepUpAt: schema.sessions.stepUpAt,
     })
     .from(schema.sessions)
     .innerJoin(schema.users, eq(schema.users.id, schema.sessions.userId))
     .where(and(eq(schema.sessions.tokenHash, tokenHash), gt(schema.sessions.expiresAt, now)))
     .limit(1);
   if (!row || row.status !== "active") throw new AuthError(401, "Not authenticated");
+  if (
+    row.role === "admin" &&
+    (now.getTime() - row.lastSeenAt.getTime() > ADMIN_IDLE_MS ||
+      now.getTime() - row.sessionCreatedAt.getTime() > ADMIN_ABSOLUTE_MS)
+  ) {
+    await db.delete(schema.sessions).where(eq(schema.sessions.id, row.sessionId));
+    throw new AuthError(401, "Session expired");
+  }
   if (now.getTime() - row.lastSeenAt.getTime() > TOUCH_INTERVAL_MS) {
     await db
       .update(schema.sessions)
@@ -107,7 +128,18 @@ export async function requireUser(): Promise<AuthUser> {
     timezone: row.timezone,
     remindersEnabled: row.remindersEnabled,
     emailVerified: row.emailVerifiedAt !== null,
+    sessionId: row.sessionId,
+    stepUpAt: row.stepUpAt,
   };
+}
+
+export async function requireUser(): Promise<AuthUser> {
+  const { sessionId: _s, stepUpAt: _t, ...user } = await loadSession();
+  void _s;
+  void _t;
+  // REQ-016: first authenticated request of the UTC day records app_opened (deduplicated).
+  await trackAppOpened(user.id);
+  return user;
 }
 
 export async function requireVerifiedUser(): Promise<AuthUser> {
@@ -116,8 +148,19 @@ export async function requireVerifiedUser(): Promise<AuthUser> {
   return user;
 }
 
-export async function requireAdmin(): Promise<AuthUser> {
-  const user = await requireVerifiedUser();
-  if (user.role !== "admin") throw new AuthError(403, "Forbidden");
-  return user;
+/** SEC-006: every admin handler and page calls this. Non-admins get 403 (APIs) or 404 (pages). */
+export async function requireAdmin(): Promise<AdminUser> {
+  const session = await loadSession();
+  if (session.emailVerified === false || session.role !== "admin") {
+    throw new AuthError(403, "Forbidden");
+  }
+  return session;
 }
+
+/** SEC-005: throws 403 `step_up_required` unless the admin re-entered their password < 5 min ago. */
+export function assertStepUp(admin: AdminUser, now = new Date()) {
+  if (!admin.stepUpAt || now.getTime() - admin.stepUpAt.getTime() > STEP_UP_TTL_MS) {
+    throw new AuthError(403, "Password confirmation required", "step_up_required");
+  }
+}
+

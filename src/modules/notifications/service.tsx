@@ -1,5 +1,6 @@
 ﻿import { eq } from "drizzle-orm";
 import {
+  AdminAlertEmail,
   RegisterAttemptEmail,
   ReminderEmail,
   ResetPasswordEmail,
@@ -81,6 +82,15 @@ export function createNotifier(deps: NotifierDeps) {
           loginUrl={deps.url(paths.login)}
           resetUrl={deps.url(paths.forgot)}
         />,
+      ),
+    sendAdminAlert: (
+      to: string,
+      info: { action: "grant_admin" | "delete"; actorEmail: string; targetEmail: string },
+    ) =>
+      deliver(
+        to,
+        `${productName}: admin alert (${info.action === "delete" ? "account deleted" : "admin granted"})`,
+        <AdminAlertEmail productName={productName} {...info} atIso={new Date().toISOString()} />,
       ),
     sendReminder: (to: string, tasks: ReminderTask[]) =>
       deliver(

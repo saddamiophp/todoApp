@@ -59,6 +59,8 @@ export const sessions = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
     lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
     expiresAt: ts("expires_at").notNull(),
+    /** SEC-005: last successful password re-entry for admin actions (valid 5 minutes). */
+    stepUpAt: ts("step_up_at"),
   },
   (t) => [
     index("sessions_user_id_idx").on(t.userId),
@@ -130,6 +132,10 @@ export const events = pgTable(
   (t) => [
     index("events_type_created_idx").on(t.type, t.createdAt),
     index("events_user_idx").on(t.userId),
+    // REQ-016: app_opened at most once per user per UTC day, enforced by the database.
+    uniqueIndex("events_app_opened_user_day_uq")
+      .on(t.userId, sql`((${t.createdAt} AT TIME ZONE 'UTC')::date)`)
+      .where(sql`${t.type} = 'app_opened' AND ${t.userId} IS NOT NULL`),
   ],
 );
 
@@ -138,8 +144,12 @@ export const adminAuditLog = pgTable(
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
     adminId: uuid("admin_id").references(() => users.id, { onDelete: "set null" }),
+    /** Snapshot of the acting admin's email (kept after the account is deleted). */
+    adminEmail: text("admin_email"),
+    /** disable | enable | delete | grant_admin | revoke_admin */
     action: text("action").notNull(),
     targetUserId: uuid("target_user_id").references(() => users.id, { onDelete: "set null" }),
+    targetEmail: text("target_email"),
     details: jsonb("details").$type<Record<string, unknown>>().notNull().default({}),
     ip: text("ip"),
     createdAt: ts("created_at").notNull().defaultNow(),

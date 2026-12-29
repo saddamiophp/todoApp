@@ -69,6 +69,33 @@ export function RegisterAttemptEmail({
   );
 }
 
+/** SEC-005: sent to every admin when an admin is granted the role or an account is deleted. */
+export function AdminAlertEmail({
+  productName,
+  action,
+  actorEmail,
+  targetEmail,
+  atIso,
+}: Base & {
+  action: "grant_admin" | "delete";
+  actorEmail: string;
+  targetEmail: string;
+  atIso: string;
+}) {
+  const what =
+    action === "grant_admin"
+      ? `${actorEmail} granted the admin role to ${targetEmail}`
+      : `${actorEmail} permanently deleted the account ${targetEmail}`;
+  return (
+    <Layout productName={productName} preview={`Admin alert: ${what}`}>
+      <Heading as="h2">Admin security alert</Heading>
+      <Text>{what}.</Text>
+      <Text>Time (UTC): {atIso}</Text>
+      <Text>If this was not expected, review the audit log and remove admin access.</Text>
+    </Layout>
+  );
+}
+
 export type ReminderTask = { title: string; dueLabel: string };
 
 export function ReminderEmail({

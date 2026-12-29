@@ -1,5 +1,12 @@
-import type { z } from "zod";
-import { AuthError, requireUser, requireVerifiedUser, type AuthUser } from "@/lib/auth";
+﻿import type { z } from "zod";
+import {
+  AuthError,
+  requireAdmin,
+  requireUser,
+  requireVerifiedUser,
+  type AdminUser,
+  type AuthUser,
+} from "@/lib/auth";
 import { getConfig } from "@/lib/config";
 import { getClientIp } from "@/lib/client-ip";
 import { logger } from "@/lib/logger";
@@ -51,6 +58,8 @@ export type Ctx<S extends z.ZodType | undefined> = {
   req: Request;
   ip: string;
   user: AuthUser | null;
+  /** Set for `auth: "admin"` routes (includes the session id and step-up time). */
+  admin: AdminUser | null;
   /** Dynamic route segments (e.g. { id }), already awaited. */
   params: Record<string, string>;
   body: S extends z.ZodType ? z.infer<S> : undefined;
@@ -59,7 +68,7 @@ export type Ctx<S extends z.ZodType | undefined> = {
 type Options<S extends z.ZodType | undefined> = {
   schema?: S;
   /** "user" = any signed-in user; "verified" = verified email only (task APIs); omitted = public. */
-  auth?: "user" | "verified";
+  auth?: "user" | "verified" | "admin";
 };
 
 /**
@@ -80,8 +89,10 @@ export function route<S extends z.ZodType | undefined = undefined>(
       const ip = getClientIp(req.headers, getConfig().TRUSTED_PROXY_COUNT);
 
       let user: AuthUser | null = null;
+      let admin: AdminUser | null = null;
       if (opts.auth) {
-        user = opts.auth === "verified" ? await requireVerifiedUser() : await requireUser();
+        if (opts.auth === "admin") user = admin = await requireAdmin();
+        else user = opts.auth === "verified" ? await requireVerifiedUser() : await requireUser();
         const rl = await consumeRateLimit(
           `api:user:${user.id}`,
           LIMITS.apiUser.limit,
@@ -105,7 +116,7 @@ export function route<S extends z.ZodType | undefined = undefined>(
       }
 
       const params = (await routeCtx?.params) ?? {};
-      const result = await handler({ req, ip, user, params, body } as Ctx<S>);
+      const result = await handler({ req, ip, user, admin, params, body } as Ctx<S>);
       return result instanceof Response ? result : Response.json(result);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -118,10 +129,14 @@ export function route<S extends z.ZodType | undefined = undefined>(
         );
       }
       if (err instanceof AuthError) {
-        return Response.json({ error: err.message }, { status: err.status });
+        return Response.json(
+          { error: err.message, ...(err.code ? { code: err.code } : {}) },
+          { status: err.status },
+        );
       }
       logger.error({ err: (err as Error).message }, "unhandled route error");
       return Response.json({ error: "Internal server error" }, { status: 500 });
     }
   };
 }
+

@@ -17,6 +17,16 @@ const schema = z.object({
   SES_SNS_TOPIC_ARN: z.string().min(1).optional(),
   PRODUCT_NAME: z.string().min(1).default("Todo"),
   TRUSTED_PROXY_COUNT: z.coerce.number().int().min(0).default(1),
+  /** R8: comma-separated email domains (staff/test accounts) excluded from dashboard metrics. */
+  INTERNAL_EMAIL_DOMAINS: z
+    .string()
+    .default("")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+        .filter(Boolean),
+    ),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

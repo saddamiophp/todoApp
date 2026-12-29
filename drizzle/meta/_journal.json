@@ -36,6 +36,13 @@
       "when": 1798461308801,
       "tag": "0004_tasks_srd_shape",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798462096999,
+      "tag": "0005_admin_analytics",
+      "breakpoints": true
     }
   ]
 }
