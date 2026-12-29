@@ -1,8 +1,35 @@
 name: CI
-on: [push, pull_request]
+
+# Pull-request pipeline (REQ-069 PR stage). Every job below feeds the `CI gate` job, which is the
+# single required status check on `main` (see README "CI pipeline").
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Non-secret placeholder settings so `next build` / the app can load config (src/lib/config.ts).
+  APP_BASE_URL: http://localhost:3210
+  SESSION_SECRET: ci-only-secret-ci-only-secret-000000
+  EMAIL_TRANSPORT: smtp
+  SMTP_HOST: localhost
+  SMTP_PORT: "1025"
+  EMAIL_FROM: todo@example.test
+  TRUSTED_PROXY_COUNT: "1"
+
 jobs:
-  check:
+  lint:
+    name: Lint (ESLint)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -10,6 +37,233 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+
+  typecheck:
+    name: Typecheck (tsc)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+
+  unit:
+    name: Unit tests (Vitest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
       - run: pnpm test
+
+  integration:
+    name: Integration tests (Vitest + PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # Tests start a postgres:17 container through Testcontainers (Docker is preinstalled on runners).
       - run: pnpm test:integration
+
+  build:
+    name: Build (next build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgres://todo:todo@localhost:5432/todo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm build:worker
+
+  e2e:
+    name: E2E + axe (${{ matrix.project }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # REQ-065 browser matrix: desktop Chromium, Firefox, WebKit and iPhone 13 (WebKit).
+        project: [chromium, firefox, webkit, iphone-13]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: todo
+          POSTGRES_PASSWORD: todo
+          POSTGRES_DB: todo
+        ports: ["5442:5432"]
+        options: >-
+          --health-cmd "pg_isready -U todo" --health-interval 5s --health-timeout 5s --health-retries 10
+      mailhog:
+        image: mailhog/mailhog
+        ports: ["1025:1025", "8025:8025"]
+    env:
+      DATABASE_URL: postgres://todo:todo@localhost:5442/todo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:migrate
+      - name: Install Playwright browser
+        run: pnpm exec playwright install --with-deps ${{ (matrix.project == 'firefox' && 'firefox') || (matrix.project == 'chromium' && 'chromium') || 'webkit' }}
+      - run: pnpm exec playwright test --project=${{ matrix.project }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-${{ matrix.project }}
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      # Fails on high/critical advisories in all dependencies (REQ-073).
+      - run: pnpm audit --audit-level high
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      # CLI instead of gitleaks-action (which needs a licence for organisation repos).
+      - name: Run gitleaks
+        env:
+          GITLEAKS_VERSION: "8.28.0"
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
+          ./gitleaks git --redact --verbose --no-banner .
+
+  docker:
+    name: Docker image build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          load: true
+          tags: todo-web-app:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Verify base image and roles
+        run: |
+          grep -q '^FROM node:24-bookworm-slim' Dockerfile
+          docker image inspect todo-web-app:ci --format '{{.Config.User}} {{.Config.Cmd}}'
+
+  zap:
+    name: ZAP baseline scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: todo
+          POSTGRES_PASSWORD: todo
+          POSTGRES_DB: todo
+        ports: ["5442:5432"]
+        options: >-
+          --health-cmd "pg_isready -U todo" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://todo:todo@localhost:5442/todo
+      APP_BASE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:migrate
+      - run: pnpm build
+      - name: Start app
+        run: |
+          nohup pnpm start > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:3000/api/health && exit 0; sleep 2; done
+          cat app.log; exit 1
+      - uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: http://localhost:3000
+          fail_action: true
+          allow_issue_writing: false
+          artifact_name: zap-baseline-report
+
+  cdk:
+    name: CDK synth/diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # OIDC only: no long-lived AWS keys exist in this repository's secrets.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect /infra CDK app
+        id: infra
+        run: |
+          if [ -f infra/cdk.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No infra/cdk.json yet; cdk job is a no-op until /infra lands."; fi
+      - uses: pnpm/action-setup@v4
+        if: steps.infra.outputs.present == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.infra.outputs.present == 'true'
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - name: cdk synth
+        if: steps.infra.outputs.present == 'true'
+        working-directory: infra
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec cdk synth --quiet
+      # cdk diff needs read-only AWS access through an OIDC role (repository variable, not a secret).
+      # Skipped on fork PRs and until AWS_CDK_DIFF_ROLE_ARN is configured.
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: steps.infra.outputs.present == 'true' && vars.AWS_CDK_DIFF_ROLE_ARN != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          role-to-assume: ${{ vars.AWS_CDK_DIFF_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: cdk diff
+        if: steps.infra.outputs.present == 'true' && vars.AWS_CDK_DIFF_ROLE_ARN != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        working-directory: infra
+        run: pnpm exec cdk diff
+
+  # The one status check required by branch protection; fails if any job above failed or was cancelled.
+  gate:
+    name: CI gate
+    if: always()
+    needs: [lint, typecheck, unit, integration, build, e2e, audit, secret-scan, docker, zap, cdk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All required jobs passed
+        run: |
+          echo '${{ toJSON(needs) }}'
+          if echo '${{ toJSON(needs) }}' | grep -Eq '"result": "(failure|cancelled|skipped)"'; then exit 1; fi

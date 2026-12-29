@@ -3,3 +3,5 @@ packages:
 onlyBuiltDependencies:
   - esbuild
   - "@node-rs/argon2"
+overrides:
+  domutils: ">=4.1.0"

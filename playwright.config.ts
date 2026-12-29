@@ -1,11 +1,21 @@
-import { defineConfig, devices } from "@playwright/test";
+﻿import { defineConfig, devices } from "@playwright/test";
 
 const port = 3210;
 
 export default defineConfig({
   testDir: "tests/e2e",
   use: { baseURL: `http://localhost:${port}` },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+    { name: "webkit", use: { ...devices["Desktop Safari"] } },
+    {
+      // REQ-065: iPhone 13 emulation (WebKit engine, touch, viewport, user agent).
+      name: "iphone-13",
+      testMatch: /tasks\.spec\.ts/,
+      use: { ...devices["iPhone 13"] },
+    },
+  ],
   webServer: {
     command: `pnpm dev --port ${port}`,
     url: `http://localhost:${port}`,
