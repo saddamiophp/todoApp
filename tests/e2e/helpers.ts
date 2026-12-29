@@ -18,8 +18,10 @@ async function latestMail(to: string): Promise<string> {
 export async function signedInUser(page: Page): Promise<string> {
   const email = `tasks-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.test`;
   await page.goto("/signup");
+  await page.waitForLoadState("networkidle"); // hydrated: React would reset values typed earlier
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("first password 1");
+  await expect(page.getByLabel("Email")).toHaveValue(email);
   await page.getByRole("button", { name: "Sign up" }).click();
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible({
     timeout: 30_000,
@@ -27,6 +29,7 @@ export async function signedInUser(page: Page): Promise<string> {
   const link = /(http:[^\s"'<>]+\/verify-email\?token=[\w-]+)/.exec(await latestMail(email))![1]!;
   await page.goto(link);
   await page.waitForURL("**/tasks", { timeout: 30_000 });
+  await page.waitForLoadState("networkidle"); // hydrated before the test starts typing
   return email;
 }
 

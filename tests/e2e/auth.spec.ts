@@ -70,4 +70,3 @@ test("sign up → verify → log out → log in → reset password → logged in
   await page.waitForURL("**/tasks", { timeout: 30_000 });
   expect((await page.request.get("/api/auth/me")).status()).toBe(200);
 });
-
