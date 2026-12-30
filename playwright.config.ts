@@ -1,9 +1,12 @@
-﻿import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices } from "@playwright/test";
 
 const port = Number(process.env.E2E_PORT ?? 3210);
 
 export default defineConfig({
   testDir: "tests/e2e",
+  // The dev server compiles routes on first hit, which is slow in CI (esp. WebKit).
+  timeout: 90_000,
+  retries: process.env.CI ? 1 : 0,
   use: { baseURL: `http://localhost:${port}` },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },

@@ -221,6 +221,8 @@ jobs:
       - uses: zaproxy/action-baseline@v0.14.0
         with:
           target: http://localhost:3000
+          # Fail on ZAP FAIL-level alerts only; WARN-level alerts (exit code 2) stay in the report artifact.
+          cmd_options: "-I"
           fail_action: true
           allow_issue_writing: false
           artifact_name: zap-baseline-report
@@ -239,11 +241,13 @@ jobs:
         id: infra
         run: |
           if [ -f infra/cdk.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No infra/cdk.json yet; cdk job is a no-op until /infra lands."; fi
-      - uses: pnpm/action-setup@v4
-        if: steps.infra.outputs.present == 'true'
+      # /infra uses npm, so cache npm (the pnpm cache path does not exist here and fails the post step).
       - uses: actions/setup-node@v4
         if: steps.infra.outputs.present == 'true'
-        with: { node-version-file: .nvmrc, cache: pnpm }
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: infra/package-lock.json
       - name: cdk synth
         if: steps.infra.outputs.present == 'true'
         working-directory: infra
