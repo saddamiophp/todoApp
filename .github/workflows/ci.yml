@@ -63,7 +63,7 @@ jobs:
       - run: pnpm test
       # Traceability (FAC-51): every acceptance criterion maps to an existing test or a later step.
       - run: node scripts/acceptance-report.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: acceptance-report
           path: acceptance-report.md
@@ -130,7 +130,7 @@ jobs:
       - name: Install Playwright browser
         run: pnpm exec playwright install --with-deps ${{ (matrix.project == 'firefox' && 'firefox') || (matrix.project == 'chromium' && 'chromium') || 'webkit' }}
       - run: pnpm exec playwright test --project=${{ matrix.project }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-${{ matrix.project }}
