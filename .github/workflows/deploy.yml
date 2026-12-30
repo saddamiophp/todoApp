@@ -1,0 +1,173 @@
+name: Deploy
+
+# Merge and release stages of REQ-069 (REQ-068 environments).
+#   merge to main -> CI passes -> build image once (tag = git SHA) -> push to staging ECR -> migrate (one-off ECS task)
+#   -> ECS rolling deploy -> smoke tests -> OWASP ZAP baseline against staging
+#   -> production job waits for the required reviewer on the GitHub "production" environment
+#   -> deploys the SAME image (the one that passed staging).
+# AWS access is OIDC only (no long-lived keys). Per-environment settings are GitHub *environment variables*
+# (Settings > Environments), copied once from the `cdk deploy` outputs: see docs/deploy.md.
+#
+# Manual runs (workflow_dispatch): redeploy or ROLL BACK an environment to any SHA already in its ECR repository.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Environment to deploy
+        type: choice
+        options: [staging, production]
+        default: production
+      sha:
+        description: Git SHA (image tag) to deploy; for rollback use the previously deployed SHA
+        required: true
+      migrate:
+        description: Run database migrations first (leave off for a rollback)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  SHA: ${{ github.event.workflow_run.head_sha || inputs.sha }}
+
+jobs:
+  staging:
+    name: Staging - build, push, migrate, deploy, smoke
+    if: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: staging
+      url: ${{ vars.APP_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+      WEB_SERVICE: ${{ vars.WEB_SERVICE }}
+      WORKER_SERVICE: ${{ vars.WORKER_SERVICE }}
+      MIGRATE_FAMILY: ${{ vars.MIGRATE_FAMILY }}
+      PRIVATE_SUBNETS: ${{ vars.PRIVATE_SUBNETS }}
+      APP_SECURITY_GROUP: ${{ vars.APP_SECURITY_GROUP }}
+      IMAGE_TAG: ${{ github.event.workflow_run.head_sha || inputs.sha }}
+      RUN_MIGRATIONS: ${{ github.event_name == 'workflow_run' || inputs.migrate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - name: Build once and push (tag = git SHA; tags are immutable)
+        run: |
+          if aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "Image $IMAGE_TAG already in ECR; not rebuilding."
+          else
+            docker buildx build --load -t "$ECR_REPOSITORY:$IMAGE_TAG" .
+            docker push "$ECR_REPOSITORY:$IMAGE_TAG"
+          fi
+      - name: Migrate and roll out
+        run: bash scripts/deploy/ecs-deploy.sh
+      - name: Smoke tests
+        run: bash scripts/deploy/smoke-test.sh "${{ vars.APP_URL }}"
+      # Hand the exact image that passed staging to the production job (separate ECR repo, separate OIDC role).
+      - name: Export image for promotion
+        if: ${{ github.event_name == 'workflow_run' }}
+        run: |
+          docker pull "$ECR_REPOSITORY:$IMAGE_TAG"
+          docker save "$ECR_REPOSITORY:$IMAGE_TAG" | gzip > image.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_run' }}
+        with:
+          name: image-${{ env.IMAGE_TAG }}
+          path: image.tar.gz
+          retention-days: 7
+
+  zap:
+    name: Staging - OWASP ZAP baseline
+    needs: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging # only to read the staging APP_URL variable
+    steps:
+      - uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: ${{ vars.APP_URL }}
+          cmd_options: "-I"
+          fail_action: true
+          allow_issue_writing: false
+          artifact_name: zap-baseline-staging
+
+  production:
+    name: Production - deploy the SHA that passed staging (requires approval)
+    needs: [staging, zap]
+    # Runs after a green staging + ZAP, or directly for a manual production deploy / rollback.
+    if: ${{ !cancelled() && (needs.zap.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.target == 'production')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The "production" environment has a named required reviewer; the job pauses here until approved,
+    # and the production OIDC role only trusts jobs running in this environment.
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+      WEB_SERVICE: ${{ vars.WEB_SERVICE }}
+      WORKER_SERVICE: ${{ vars.WORKER_SERVICE }}
+      MIGRATE_FAMILY: ${{ vars.MIGRATE_FAMILY }}
+      PRIVATE_SUBNETS: ${{ vars.PRIVATE_SUBNETS }}
+      APP_SECURITY_GROUP: ${{ vars.APP_SECURITY_GROUP }}
+      IMAGE_TAG: ${{ github.event.workflow_run.head_sha || inputs.sha }}
+      RUN_MIGRATIONS: ${{ github.event_name == 'workflow_run' || inputs.migrate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+      - name: Fetch the staging-tested image (skipped when the SHA is already in the production ECR repository)
+        id: have
+        run: |
+          if aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.have.outputs.present == 'false'
+        with:
+          name: image-${{ env.IMAGE_TAG }}
+      - name: Push the same image to the production repository
+        if: steps.have.outputs.present == 'false'
+        run: |
+          loaded=$(docker load < image.tar.gz | sed -n 's/^Loaded image: //p' | head -n1)
+          docker tag "$loaded" "$ECR_REPOSITORY:$IMAGE_TAG"
+          docker push "$ECR_REPOSITORY:$IMAGE_TAG"
+      - name: Migrate and roll out
+        run: bash scripts/deploy/ecs-deploy.sh
+      - name: Smoke tests
+        run: bash scripts/deploy/smoke-test.sh "${{ vars.APP_URL }}"
