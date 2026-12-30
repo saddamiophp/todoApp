@@ -1,5 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./base";
+import { waitHydrated } from "./helpers";
 
 const MAILHOG = "http://localhost:8025";
 
@@ -17,6 +19,7 @@ async function latestMail(to: string): Promise<string> {
 async function signedInUser(page: Page): Promise<string> {
   const email = `settings-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.test`;
   await page.goto("/signup");
+  await waitHydrated(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("first password 1");
   await page.getByRole("button", { name: "Sign up" }).click();
@@ -40,7 +43,7 @@ test("settings: profile, time zone banner, reminders, change password, axe", asy
 
   // Anonymous visitors are sent to log in.
   const anon = await browser.newPage();
-  await anon.goto("http://localhost:3210/settings");
+  await anon.goto("/settings");
   await expect(anon).toHaveURL(/\/login/);
   await anon.close();
 
@@ -71,7 +74,8 @@ test("settings: profile, time zone banner, reminders, change password, axe", asy
   // Reminder emails toggle.
   const reminders = page.getByLabel("Send me reminder emails when tasks are due");
   await expect(reminders).toBeChecked();
-  await reminders.uncheck();
+  await reminders.click(); // flips once the save returns
+  await expect(reminders).not.toBeChecked();
   await expect(page.getByRole("status").first()).toHaveText("Saved");
   expect((await (await page.request.get("/api/me")).json()).remindersEnabled).toBe(false);
 

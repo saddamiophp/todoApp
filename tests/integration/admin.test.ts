@@ -1,4 +1,4 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+﻿import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
@@ -67,7 +67,7 @@ async function makeUser(over: { role?: string; domain?: string; verified?: boole
   const hash = await h.pw.hashPassword(PASSWORD);
   const [u] = await sql`
     insert into users (email, password_hash, email_verified_at, role)
-    values (${email}, ${hash}, ${over.verified === false ? null : new Date()}, ${over.role ?? "user"})
+    values (${email}, ${hash}, ${over.verified === false ? null : new Date().toISOString()}::timestamptz, ${over.role ?? "user"})
     returning id`;
   const token: string = await h.auth.createSession(u!.id);
   return { id: u!.id as string, email, token };
@@ -362,14 +362,14 @@ describe("REQ-016 events", () => {
 describe("REQ-017 metrics match their SQL definitions", () => {
   it("computes sign-ups, verification, DAU/WAU/MAU, tasks, activation and retention", async () => {
     // Isolated window far in the past so other tests' rows do not interfere.
-    const day = (d: string) => new Date(`${d}T10:00:00Z`);
+    const day = (d: string) => new Date(`${d}T10:00:00Z`).toISOString();
     const mk = async (email: string, signup: string, verifiedAt: string | null) => {
       const [u] = await sql`insert into users (email, password_hash, created_at, email_verified_at)
-        values (${email}, 'x', ${day(signup)}, ${verifiedAt ? day(verifiedAt) : null}) returning id`;
+        values (${email}, 'x', ${day(signup)}::timestamptz, ${verifiedAt ? day(verifiedAt) : null}::timestamptz) returning id`;
       return u!.id as string;
     };
     const ev = (id: string, type: string, d: string) =>
-      sql`insert into events (user_id, type, created_at) values (${id}, ${type}, ${day(d)})`;
+      sql`insert into events (user_id, type, created_at) values (${id}, ${type}, ${day(d)}::timestamptz)`;
 
     // Weekly cohort of Mon 2025-03-03: three users, one unverified.
     const a = await mk("m-a@example.com", "2025-03-03", "2025-03-03");
@@ -405,7 +405,7 @@ describe("REQ-017 metrics match their SQL definitions", () => {
     });
     const cohort = m.retention.find((r: { cohortWeek: string }) => r.cohortWeek === "2025-03-03");
     expect(cohort.size).toBe(3);
-    // D1: a (03-03 → 03-04) and b (03-04 → 03-05: no event) ; c signed up 03-05, no events
+    // D1: a (03-03 â†’ 03-04) and b (03-04 â†’ 03-05: no event) ; c signed up 03-05, no events
     expect(cohort.d1).toMatchObject({ eligible: 3, retained: 1 });
     // D7: a active on 03-10; b needs 03-11, c needs 03-12
     expect(cohort.d7).toMatchObject({ eligible: 3, retained: 1 });

@@ -1,4 +1,5 @@
-﻿import { expect, test } from "@playwright/test";
+import { expect, test } from "./base";
+import { waitHydrated } from "./helpers";
 
 const MAILHOG = "http://localhost:8025";
 
@@ -35,6 +36,7 @@ test.setTimeout(120_000);
 test("sign up → verify → log out → log in → reset password → logged in", async ({ page }) => {
   const email = `e2e-${Date.now()}@example.test`;
   await page.goto("/signup");
+  await waitHydrated(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("first password 1");
   await page.getByRole("button", { name: "Sign up" }).click();
@@ -47,10 +49,16 @@ test("sign up → verify → log out → log in → reset password → logged in
   const me = await page.request.get("/api/auth/me");
   expect(me.status()).toBe(200);
 
-  await page.request.post("/api/auth/logout", { headers: { origin: "http://localhost:3210" } });
+  await page.request.post("/api/auth/logout", {
+    headers: {
+      origin: process.env.E2E_BASE_URL ?? `http://localhost:${process.env.E2E_PORT ?? 3210}`,
+    },
+  });
   expect((await page.request.get("/api/auth/me")).status()).toBe(401);
 
-  await page.goto("/login");
+  // The open task list notices the 401 and redirects to Log in by itself (REQ-003).
+  await page.waitForURL("**/login", { timeout: 30_000 }).catch(() => page.goto("/login"));
+  await waitHydrated(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("wrong password 1");
   await page.getByRole("button", { name: "Log in" }).click();
@@ -59,12 +67,14 @@ test("sign up → verify → log out → log in → reset password → logged in
   );
 
   await page.goto("/forgot-password");
+  await waitHydrated(page);
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Send reset link" }).click();
   await expect(page.getByText("If an account exists")).toBeVisible({ timeout: 30_000 });
   // Newest mail first; the reset mail arrives after the verification mail.
   await expect.poll(async () => (await latestMail(email)).includes("/reset-password")).toBe(true);
   await page.goto(linkIn(await latestMail(email), "/reset-password"));
+  await waitHydrated(page);
   await page.getByLabel("New password").fill("second password 2");
   await page.getByRole("button", { name: "Reset password" }).click();
   await page.waitForURL("**/tasks", { timeout: 30_000 });

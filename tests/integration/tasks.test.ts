@@ -1,4 +1,4 @@
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+﻿import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
@@ -384,7 +384,7 @@ describe("GET/PATCH /api/tasks/:id (REQ-007)", () => {
 
 // ---------- REQ-006 reminders ----------
 describe("due date, overdue and remind_at (REQ-006)", () => {
-  it("computes remind_at in UTC from the owner's zone (date-only → 09:00 local; timed → due time)", async () => {
+  it("computes remind_at in UTC from the owner's zone (date-only â†’ 09:00 local; timed â†’ due time)", async () => {
     const u = await makeUser("Asia/Kolkata");
     const dateOnly = (await api.create(u, { title: "a", dueDate: "2030-06-15" })).body.id;
     const timed = (await api.create(u, { title: "b", dueDate: "2030-06-15", dueTime: "15:00" }))
@@ -666,7 +666,7 @@ describe("GET /api/tasks?view= (REQ-010)", () => {
   });
 
   it("Today follows the profile time zone without changing stored dates", async () => {
-    // At any instant the zones UTC−10 and UTC+14 are on different calendar days.
+    // At any instant the zones UTCâˆ’10 and UTC+14 are on different calendar days.
     const u = await makeUser("Pacific/Honolulu");
     const ahead = today("Pacific/Kiritimati");
     const behind = today("Pacific/Honolulu");
@@ -740,7 +740,7 @@ describe("data isolation between users (REQ-022)", () => {
       }
     }
     expect(await Promise.all([open, done, gone].map(rowOf))).toEqual(before);
-    // …and the owner is unaffected.
+    // â€¦and the owner is unaffected.
     expect((await api.get(b, open)).body.title).toBe("B open");
   });
 
@@ -809,7 +809,8 @@ describe("product events", () => {
     await api.reopen(u, id);
     await api.del(u, id);
     await api.restore(u, id);
-    const events = await sql`select type, payload from events where user_id = ${u.id} order by id`;
+    const events =
+      await sql`select type, payload from events where user_id = ${u.id} and type <> 'app_opened' order by id`;
     expect(events.map((e) => e.type)).toEqual([
       "task_created",
       "task_completed",

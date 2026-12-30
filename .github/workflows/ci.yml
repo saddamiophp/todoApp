@@ -61,6 +61,13 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      # Traceability (FAC-51): every acceptance criterion maps to an existing test or a later step.
+      - run: node scripts/acceptance-report.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-report
+          path: acceptance-report.md
+          retention-days: 30
 
   integration:
     name: Integration tests (Vitest + PostgreSQL 17)

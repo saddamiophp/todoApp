@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./base";
 import { expectNoAxeViolations, signedInUser } from "./helpers";
 
 /** Uses the documented first-admin script (REQ-055) against the e2e database. */
@@ -11,6 +11,8 @@ function createAdmin(email: string) {
     { stdio: "inherit", env: process.env },
   );
 }
+
+test.setTimeout(120_000); // cold dev-server compiles of each admin page
 
 test("non-admins see no admin UI; a promoted admin gets the dashboard, users and audit log", async ({
   page,
@@ -40,7 +42,9 @@ test("non-admins see no admin UI; a promoted admin gets the dashboard, users and
 
   // Own account: destructive actions are disabled in the UI.
   await page.getByRole("link", { name: email }).click();
-  await expect(page.getByRole("button", { name: "Disable account" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Disable account" })).toBeDisabled({
+    timeout: 30_000,
+  });
   await expect(page.getByRole("button", { name: "Delete permanently" })).toBeDisabled();
   await expectNoAxeViolations(page);
 

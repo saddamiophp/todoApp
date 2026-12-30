@@ -1,9 +1,11 @@
-﻿import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./base";
 import {
   expectNoAxeViolations,
   expectNoHorizontalScroll,
   signedInUser,
   smallTargets,
+  waitHydrated,
 } from "./helpers";
 
 test.setTimeout(150_000);
@@ -154,14 +156,18 @@ test("detail panel: autosave, empty title restore, complete, focus return, respo
   await expect(dialog.getByTestId("detail-status").getByRole("status")).toHaveText("Saved", {
     timeout: 2_000,
   });
-  const saved = await (await page.request.get("/api/tasks")).json();
-  expect(saved.tasks[0]).toMatchObject({
-    title: "Plan the trip",
-    notes: "line one\nline two",
-    dueDate: "2999-01-02",
-    dueTime: "09:30",
-    reminderEnabled: false,
-  });
+  await expect
+    .poll(
+      async () =>
+        ((await (await page.request.get("/api/tasks")).json()) as { tasks: unknown[] }).tasks[0],
+    )
+    .toMatchObject({
+      title: "Plan the trip",
+      notes: "line one\nline two",
+      dueDate: "2999-01-02",
+      dueTime: "09:30",
+      reminderEnabled: false,
+    });
 
   // Empty title is restored with a message.
   await dialog.getByLabel("Title").fill("   ");
@@ -279,6 +285,7 @@ test("a second browser context sees changes within 60 s", async ({ page, browser
   });
   const second = await other.newPage();
   await second.goto("/tasks");
+  await waitHydrated(second);
   await addTask(second, "From the other tab");
   await expect(second.getByTestId("task")).toHaveCount(1);
 

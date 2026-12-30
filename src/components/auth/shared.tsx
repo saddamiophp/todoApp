@@ -23,6 +23,16 @@ export async function postJson(url: string, body: unknown): Promise<ApiResult> {
   }
 }
 
+/** Client-side mirror of the API's password rule (REQ-037): no request is sent when it fails. */
+export function passwordLengthProblem(password: string): ApiResult | undefined {
+  if (password.length >= 8 && password.length <= 128) return undefined;
+  return {
+    ok: false,
+    status: 400,
+    fieldErrors: { password: ["Use between 8 and 128 characters."] },
+  };
+}
+
 export function Field(props: {
   id: string;
   label: string;

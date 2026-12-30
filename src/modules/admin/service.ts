@@ -43,8 +43,10 @@ const userColumns = {
   verified: sql<boolean>`${users.emailVerifiedAt} is not null`,
   status: users.status,
   role: users.role,
-  lastActiveAt: sql<Date | null>`(select max(e.created_at) from events e where e.user_id = ${users.id})`,
-  taskCount: sql<number>`(select count(*)::int from tasks t where t.user_id = ${users.id} and t.deleted_at is null)`,
+  // Drizzle drops the table qualifier in single-table selects, so `"users"."id"` is spelled out to
+  // avoid resolving to the sub-select's own `id` column.
+  lastActiveAt: sql<Date | null>`(select max(e.created_at) from events e where e.user_id = "users"."id")`,
+  taskCount: sql<number>`(select count(*)::int from tasks t where t.user_id = "users"."id" and t.deleted_at is null)`,
 };
 
 export async function listUsers(input: { q?: string; page: number }) {
@@ -70,8 +72,8 @@ export async function getUserDetail(id: string) {
       timezone: users.timezone,
       remindersEnabled: users.remindersEnabled,
       emailSuppressed: sql<boolean>`${users.emailSuppressedAt} is not null`,
-      openTasks: sql<number>`(select count(*)::int from tasks t where t.user_id = ${users.id} and t.deleted_at is null and t.completed_at is null)`,
-      completedTasks: sql<number>`(select count(*)::int from tasks t where t.user_id = ${users.id} and t.deleted_at is null and t.completed_at is not null)`,
+      openTasks: sql<number>`(select count(*)::int from tasks t where t.user_id = "users"."id" and t.deleted_at is null and t.completed_at is null)`,
+      completedTasks: sql<number>`(select count(*)::int from tasks t where t.user_id = "users"."id" and t.deleted_at is null and t.completed_at is not null)`,
     })
     .from(users)
     .where(eq(users.id, id))

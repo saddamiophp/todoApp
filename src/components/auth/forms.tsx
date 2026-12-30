@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Field, FormShell, postJson, useSubmit } from "./shared";
+import { Field, FormShell, passwordLengthProblem, postJson, useSubmit } from "./shared";
 
 function browserTimeZone(): string | undefined {
   try {
@@ -25,7 +25,9 @@ export function SignUpForm() {
       onSubmit={(e) => {
         e.preventDefault();
         void s.run(
-          () => postJson("/api/auth/signup", { email, password, timezone: browserTimeZone() }),
+          async () =>
+            passwordLengthProblem(password) ??
+            postJson("/api/auth/signup", { email, password, timezone: browserTimeZone() }),
           () => window.location.assign(`/check-email?email=${encodeURIComponent(email)}`),
         );
       }}
@@ -205,7 +207,9 @@ export function ResetPasswordForm({ token }: { token: string }) {
       onSubmit={(e) => {
         e.preventDefault();
         void s.run(
-          () => postJson("/api/auth/reset-password", { token, password }),
+          async () =>
+            passwordLengthProblem(password) ??
+            postJson("/api/auth/reset-password", { token, password }),
           () => window.location.assign("/tasks"),
         );
       }}
