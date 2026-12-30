@@ -56,8 +56,11 @@ test("settings: profile, time zone banner, reminders, change password, axe", asy
   await expect(page.getByRole("region", { name: "Time zone suggestion" })).toHaveCount(0);
 
   // Searchable list.
-  await page.getByLabel("Search time zones").fill("tokyo");
-  await expect(page.locator("#tz-select").locator("option")).toHaveCount(2); // Tokyo + selected
+  // Retry: in WebKit the first fill can land before React hydrates the search box (dev server).
+  await expect(async () => {
+    await page.getByLabel("Search time zones").fill("tokyo");
+    await expect(page.locator("#tz-select").locator("option")).toHaveCount(2, { timeout: 2000 }); // Tokyo + selected
+  }).toPass({ timeout: 20_000 });
   await page.locator("#tz-select").selectOption("Asia/Tokyo");
   await expect(page.getByRole("status").first()).toHaveText("Saved");
   expect((await (await page.request.get("/api/me")).json()).timeZone).toBe("Asia/Tokyo");
